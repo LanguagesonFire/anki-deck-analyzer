@@ -421,7 +421,56 @@ def choose_measured_fields(
             continue
         chosen[nt_id] = index
 
+    for nt_id, index in chosen.items():
+        warning = _numbered_siblings_warning(deck, nt_id, index)
+        if warning:
+            warnings.append(warning)
     return chosen, warnings
+
+
+_NUMBER_RE = re.compile(r"\d+")
+#: Siblings filled on fewer notes than this are leftovers, not content.
+SIBLING_FILLED_SHARE = 0.10
+
+
+def _numbered_siblings_warning(deck: Deck, nt_id: int, index: int) -> str:
+    """A caveat when the measured field is one of a numbered set.
+
+    Word counts read one field per note type. When that field is "Sentence1"
+    of Sentence1-Sentence4, or "s1raw" of s1raw-s11raw, the words only the
+    other fields carry go uncounted, and the totals understate the deck. What
+    the deck does with the set (shows them all, or one per review) is for the
+    template to say, so the caveat states only what was and wasn't counted.
+    """
+    nt = deck.notetypes.get(nt_id)
+    if not nt or not 0 <= index < len(nt.fields):
+        return ""
+    name = nt.fields[index]
+    if not _NUMBER_RE.search(name):
+        return ""
+    key = _NUMBER_RE.sub("#", name)
+    siblings = [
+        i for i, f in enumerate(nt.fields) if i != index and _NUMBER_RE.sub("#", f) == key
+    ]
+    if not siblings:
+        return ""
+    notes = [n for n in deck.notes if n.notetype_id == nt_id]
+    filled = sum(
+        1 for n in notes
+        if any(i < len(n.fields) and tx.strip_html(n.fields[i]).strip() for i in siblings)
+    )
+    if not notes or filled < SIBLING_FILLED_SHARE * len(notes):
+        return ""
+    names = [nt.fields[i] for i in sorted([index, *siblings])]
+    span = f"{names[0]} … {names[-1]}" if len(names) > 3 else ", ".join(names)
+    return (
+        f"Word counts on {nt.name} read only \"{name}\", one of {len(names)} "
+        f"numbered fields of the same kind ({span}). On {filled:,} of "
+        f"{len(notes):,} notes another of them is filled too, and words that "
+        "appear only there were not counted, so the vocabulary totals, the "
+        "frequency coverage and the curve describe that one field: the deck's "
+        "full vocabulary is at least this large, possibly larger."
+    )
 
 
 def _audio_coverage(

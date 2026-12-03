@@ -481,6 +481,88 @@ def test_rejection_warning_reaches_the_report():
     assert any("dictionary entry" in w for w in m.warnings)
 
 
+def _numbered_deck(other_filled: bool, names=("s1raw", "s2raw", "s3raw")):
+    """Notes with a numbered set of sentence fields; only the first is measured."""
+    from anki_deck_analyzer.apkg import Deck, Note, NoteType, Template
+
+    nt = NoteType(1, "Variants", list(names), [Template("c", "{{s1raw}}", "")], "", False)
+    notes = [
+        Note(i, 1, [f"frase {_word(i)}", f"altra {_word(i + 500)}" if other_filled else "", ""], [])
+        for i in range(20)
+    ]
+    return Deck("d", "d.apkg", notes, {1: nt}, card_count=20)
+
+
+def test_a_numbered_field_set_is_named_as_a_caveat():
+    deck = _numbered_deck(other_filled=True)
+    chosen, warnings = metrics.choose_measured_fields(deck, {1: 0}, {})
+    assert chosen == {1: 0}
+    assert len(warnings) == 1
+    assert '"s1raw", one of 3 numbered fields' in warnings[0]
+    assert "On 20 of 20 notes" in warnings[0]
+    m = metrics.compute(deck, chosen, extra_warnings=warnings)
+    assert any("numbered fields" in w for w in m.warnings), "must reach the report"
+
+
+def test_an_unused_numbered_set_raises_no_caveat():
+    chosen, warnings = metrics.choose_measured_fields(_numbered_deck(other_filled=False), {1: 0}, {})
+    assert warnings == []
+    # A field name without a number has no set to belong to.
+    deck = _numbered_deck(other_filled=True, names=("Sentence", "Sentence2", "Sentence3"))
+    assert metrics.choose_measured_fields(deck, {1: 0}, {})[1] == []
+
+
+def test_repeated_numbered_blocks_are_kept_once():
+    block = '<div id="s{n}">\n  <div class="sid">{{{{s{n}sid}}}}</div>\n  <div class="raw">{{{{s{n}raw}}}}</div>\n</div>'
+    text = "<div id=data>\n" + "\n".join(block.format(n=n) for n in range(1, 12)) + "\n</div>\n<p>{{Back}}</p>"
+    out = tx.collapse_repeats(text)
+    assert "{{s1raw}}" in out and "{{s2raw}}" not in out and "{{s11raw}}" not in out
+    assert "appears 10 more times in a row, the same except for the numbers" in out
+    assert out.endswith("<p>{{Back}}</p>")
+    # A run of closing tags carries nothing to collapse.
+    closing = "<div>{{Front}}\n</div>\n</div>\n</div>\n</div>"
+    assert tx.collapse_repeats(closing) == closing
+
+
+def test_middle_truncation_keeps_the_end_of_a_template():
+    text = "HEAD" + "m" * 5000 + "TAIL<script>pick()</script>"
+    out = tx.truncate_middle(text, 1000)
+    assert out.startswith("HEAD") and out.endswith("TAIL<script>pick()</script>")
+    assert "characters of this template not shown here" in out
+    assert tx.truncate_middle("short", 1000) == "short"
+
+
+def test_a_long_scripts_opening_stays_in_the_template():
+    script = "// pick today's sentence\nvar did = day % count + 1;\n" + "helper();\n" * 300
+    out = tx.compact_template("<div>{{Front}}</div><script>" + script + "</script>")
+    assert "pick today's sentence" in out and "var did = day % count + 1;" in out
+    assert "more characters of script omitted" in out
+
+
+def test_script_summary_says_where_a_script_lives():
+    assert tx.script_summary("<div>{{Front}}</div>") == ""
+    inline = tx.script_summary("<div>x</div><script>" + "a();" * 50 + "</script>")
+    assert "200 characters of script written into this template" in inline
+    assert "no add-on" in inline
+    missing = tx.script_summary('<script src="_deck.js"></script>', media_names=["a.mp3"])
+    assert "_deck.js from a media file this package does not include" in missing
+    present = tx.script_summary('<script src="_deck.js"></script>', media_names=["_deck.js"])
+    assert "deck's own media, which includes it" in present
+    online = tx.script_summary('<script src="https://cdn.example.com/x.js"></script>')
+    assert "from the internet" in online
+
+
+def test_pack_tells_the_model_a_template_carries_script():
+    from anki_deck_analyzer.apkg import Deck, Note, NoteType, Template
+
+    script = "<script>" + "step();\n" * 400 + "</script>"
+    nt = NoteType(1, "Scripted", ["Front"], [Template("c", "{{Front}}" + script, "{{Front}}")], "", False)
+    notes = [Note(i, 1, [f"frase {_word(i)}"], [], position=i) for i in range(10)]
+    deck = Deck("d", "d.apkg", notes, {1: nt}, card_count=10)
+    pack = build_pack(deck, metrics.compute(deck), DeckProfile())
+    assert "[scripts: 3,199 characters of script written into this template" in pack
+
+
 def test_pack_names_the_field_the_curve_read():
     deck = _two_field_deck(sentence_words=9)
     profile = DeckProfile(target_fields={1: 0}, sentence_fields={1: 1})

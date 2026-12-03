@@ -2,6 +2,14 @@
 
 Every report prints the analyzer version it was made with. Compare two decks only on reports from the same version: the changes below move scores or measurements.
 
+## 1.9.2
+
+Decks whose card templates carry scripts, or repeat markup for numbered fields, can get a different card-design score, so don't compare them with reports from earlier versions. Measurements are unchanged.
+
+- The judge now sees more of each template. Markup repeated for a numbered set of fields (`s1` to `s11`, `Example1` to `Example5`) is shown once, with a note of how many copies follow. A template too long to show whole loses its middle instead of its end, and the opening of a long script stays. Before, a template could run out of room before it reached the script that builds the card, and the report said the script wasn't in the deck.
+- The judge is told how much script each side of a card carries. A script written into the template is part of the deck and needs no add-on. A card is said to depend on something outside the deck only when its template loads a file the package doesn't include.
+- When the field the words are counted from is one of a numbered set, and the others are filled on at least a tenth of the notes, the report says so. Words that appear only in the other fields aren't counted, so the vocabulary totals are a floor for those decks.
+
 ## 1.9.1
 
 No score changes: a 1.9.1 report scores a deck exactly as 1.9.0 does when the same word splitter is installed.

@@ -280,7 +280,15 @@ CRITERIA: tuple[Criterion, ...] = (
             "written — its length, repeated markup, script size, fields it leaves "
             "unused — counts only where it changes what renders on the card or how "
             "it behaves. Scripts too long for this pack are left out of it, so their "
-            "absence is not evidence that a card is hard to use."
+            "absence is not evidence that a card is hard to use. A [scripts: ...] "
+            "line says how much script a side carries even when the text is not "
+            "shown. Script written into a template is part of the deck and needs "
+            "no add-on: say a card depends on something outside the deck only "
+            "where that line says a loaded file is missing from the package. "
+            "Where a template holds a numbered set of fields (Sentence1, "
+            "Sentence2, ...), read its markup and scripts to see whether the card "
+            "shows them all at once or picks one per review before judging how "
+            "much a review asks."
         ),
         evidence="the card templates and stylesheet, read as HTML",
     ),

@@ -639,10 +639,12 @@ def build_pack(
     for nt in ranked:
         tmpl_parts.append(f"Note type: {nt.name}  (fields: {', '.join(nt.fields)})")
         for tmpl in nt.templates:
-            tmpl_parts.append(f"  --- card \"{tmpl.name}\" front ---")
-            tmpl_parts.append(tx.truncate(tx.compact_template(tmpl.qfmt), limit))
-            tmpl_parts.append(f"  --- card \"{tmpl.name}\" back ---")
-            tmpl_parts.append(tx.truncate(tx.compact_template(tmpl.afmt), limit))
+            for side, source in (("front", tmpl.qfmt), ("back", tmpl.afmt)):
+                tmpl_parts.append(f"  --- card \"{tmpl.name}\" {side} ---")
+                scripts = tx.script_summary(source, deck.media_names)
+                if scripts:
+                    tmpl_parts.append(scripts)
+                tmpl_parts.append(tx.truncate_middle(tx.compact_template(source), limit))
         css = nt.css.strip()
         if css and css in css_seen:
             tmpl_parts.append(f"  --- stylesheet: same as {css_seen[css]} ---")

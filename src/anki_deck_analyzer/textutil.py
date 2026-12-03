@@ -6,6 +6,7 @@ import html
 import re
 import unicodedata
 from functools import lru_cache
+from typing import Iterable
 
 SOUND_RE = re.compile(r"\[sound:([^\]]+)\]")
 IMG_RE = re.compile(r"""<img\b[^>]*?\bsrc\s*=\s*["']?([^"'>\s]+)""", re.I)
@@ -338,16 +339,136 @@ def compact_template(template: str) -> str:
     to push the markup that does decide layout out of the pack. A script that
     carries field references or HTML is the exception: it renders the card
     (some decks build the whole back by inserting a markup string), so it
-    stays, or the model would judge a back it cannot see.
+    stays, or the model would judge a back it cannot see. Of any other long
+    script the opening stays: it usually says what the script is for, and a
+    card that picks which field to show often does the picking there.
     """
 
     def _omit(m: re.Match) -> str:
         body = m.group(2).strip()
-        if len(body) <= 200 or _SCRIPT_RENDERS_RE.search(body):
+        rest = len(body) - SCRIPT_OPENING_CHARS
+        if len(body) <= 200 or rest <= 100 or _SCRIPT_RENDERS_RE.search(body):
             return m.group(0)
-        return f"{m.group(1)} /* {len(body):,} characters of script omitted */ {m.group(3)}"
+        opening = re.sub(r"\s+", " ", body[:SCRIPT_OPENING_CHARS]).strip()
+        return (
+            f"{m.group(1)} {opening} /* … {rest:,} more characters of script "
+            f"omitted */ {m.group(3)}"
+        )
 
-    return _BLANK_RUN_RE.sub("\n", _SCRIPT_RE.sub(_omit, (template or "").strip()))
+    return collapse_repeats(
+        _BLANK_RUN_RE.sub("\n", _SCRIPT_RE.sub(_omit, (template or "").strip()))
+    )
+
+
+#: How much of a long script's opening is kept in the pack.
+SCRIPT_OPENING_CHARS = 600
+
+_DIGIT_RUN_RE = re.compile(r"\d+")
+#: A repeated block must carry at least this much text to be collapsed, so a
+#: run of closing tags is left alone.
+_REPEAT_MIN_CHARS = 40
+#: Longest block, in lines, looked for when collapsing repeats.
+_REPEAT_MAX_LINES = 40
+_REPEAT_MIN_COUNT = 3
+
+
+def collapse_repeats(text: str) -> str:
+    """Runs of a block repeated with only its numbers changed, kept once.
+
+    A template that lays out a numbered set of fields (s1 ... s11, Example1 ...
+    Example5) repeats the same markup for each, and the copies can fill the
+    whole share of the pack the template gets, so the model never sees what
+    follows them. One copy and a line saying how many more there were tells it
+    the same thing.
+    """
+    lines = text.split("\n")
+    keys = [_DIGIT_RUN_RE.sub("#", line.strip()) for line in lines]
+    out: list[str] = []
+    i, n = 0, len(lines)
+    while i < n:
+        best = (0, 0)  # (repeats, block length)
+        for size in range(1, _REPEAT_MAX_LINES + 1):
+            if i + size * _REPEAT_MIN_COUNT > n:
+                break
+            block = keys[i:i + size]
+            if sum(len(k) for k in block) < _REPEAT_MIN_CHARS:
+                continue
+            reps = 1
+            while keys[i + reps * size:i + (reps + 1) * size] == block:
+                reps += 1
+            if reps >= _REPEAT_MIN_COUNT and reps * size > best[0] * best[1]:
+                best = (reps, size)
+        reps, size = best
+        if not reps:
+            out.append(lines[i])
+            i += 1
+            continue
+        out.extend(lines[i:i + size])
+        stripped = [line.strip() for line in lines]
+        first = stripped[i:i + size]
+        same = all(stripped[i + k * size:i + (k + 1) * size] == first for k in range(reps))
+        what = "identical" if same else "the same except for the numbers in it"
+        unit = "line" if size == 1 else f"{size}-line block"
+        out.append(f"[… the {unit} above appears {reps - 1} more times in a row, {what}]")
+        i += reps * size
+    return "\n".join(out)
+
+
+def truncate_middle(text: str, limit: int, head_share: float = 0.65) -> str:
+    """Text cut to `limit` characters by dropping the middle, which is said.
+
+    A template's opening and its end both decide what the card does: the
+    markup comes first, and scripts that build the card usually come last.
+    Cutting only the end, as `truncate` does, loses those scripts without a
+    trace.
+    """
+    if len(text) <= limit:
+        return text
+    head = int(limit * head_share)
+    tail = max(0, limit - head)
+    dropped = len(text) - head - tail
+    return (
+        text[:head].rstrip()
+        + f"\n[… {dropped:,} characters of this template not shown here …]\n"
+        + text[len(text) - tail:].lstrip()
+    )
+
+
+_SCRIPT_SRC_RE = re.compile(r"<\s*script\b[^>]*\bsrc\s*=\s*[\"']?([^\"'\s>]+)", re.I)
+
+
+def script_summary(template: str, media_names: Iterable[str] = ()) -> str:
+    """One line on the scripts a template carries, or "" when it has none.
+
+    Read before any of the template is left out of the pack, so the model
+    knows a script is there even when its text is not, and knows that a
+    script written into the template is part of the deck. Only a file the
+    template loads by name can be missing, and only if the package lacks it.
+    """
+    template = template or ""
+    bodies = [m.group(2) for m in _SCRIPT_RE.finditer(template)]
+    inline = sum(len(b.strip()) for b in bodies)
+    sources = _SCRIPT_SRC_RE.findall(template)
+    if not inline and not sources:
+        return ""
+    parts = []
+    if inline:
+        parts.append(
+            f"{inline:,} characters of script written into this template "
+            f"({len([b for b in bodies if b.strip()])} block(s)); it is part of the "
+            "deck and runs in Anki as it is, with no add-on"
+        )
+    media = set(media_names)
+    for src in sources:
+        local = "/" not in src and ":" not in src
+        if not local:
+            where = "from the internet, so it needs a connection"
+        elif src in media:
+            where = "from the deck's own media, which includes it"
+        else:
+            where = "from a media file this package does not include"
+        parts.append(f"it loads {src} {where}")
+    return "[scripts: " + "; ".join(parts) + "]"
 
 
 def readable_field(raw: str) -> str:
