@@ -300,6 +300,10 @@ class Lexicon:
                 hit = (self._lemma(token) or token).lower()
             except Exception:
                 hit = token
+            if "|" in hit:
+                # simplemma's mark for an ambiguous form, never a word:
+                # German "sich" -> "er|es|sie".
+                hit = token.lower()
             self._cache[token] = hit
         return hit
 
@@ -316,7 +320,7 @@ class Lexicon:
             form = (raw(token) or "").lower()
         except Exception:
             return ""
-        return form if form and form != self.shown(token) else ""
+        return form if form and "|" not in form and form != self.shown(token) else ""
 
     # -- for the report ----------------------------------------------------
 

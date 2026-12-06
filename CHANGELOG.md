@@ -2,6 +2,14 @@
 
 Every report prints the analyzer version it was made with. Compare two decks only on reports from the same version: the changes below move scores or measurements.
 
+## 1.10.0
+
+Vocabulary scores can move for every deck measured against a wordfreq list (every language except French, whose default is Lexique), so don't compare them with reports from earlier versions.
+
+- A dictionary form is ranked by how often a learner meets it in any spelling: the frequencies of its spellings are added up. Before, it was ranked by its single most common spelling, which put a word with one form (*normalerweise*) ahead of words met more often across their many forms (a German adjective has six endings, a verb more). Lemma lists such as Lexique are built this way. Matching is unchanged: each spelling still counts as the word on its own.
+- German nouns the dictionary knows only capitalized (*Bett*, *Spaß*, *Arbeit*) are lemmatized capitalized. wordfreq lowercases every word, and lowercase *bett* was read as the verb *beten*. The German patch is now revision rev261023a, which adds that list and changes nothing else.
+- A lemmatizer's mark for an ambiguous form is no longer taken as a word: German *sich* had been counted and listed as "er|es|sie".
+
 ## 1.9.2
 
 Decks whose card templates carry scripts, or repeat markup for numbered fields, can get a different card-design score, so don't compare them with reports from earlier versions. Measurements are unchanged.

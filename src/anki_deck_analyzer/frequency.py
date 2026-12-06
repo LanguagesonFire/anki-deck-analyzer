@@ -9,7 +9,9 @@ The default is `wordfreq`'s "best" list for the language: a blend of
 subtitles, web text, Wikipedia, books and social media, built without
 reference to any course, and the same for every deck. Where the language has
 a cleaning patch (`wordfreq_patch`), foreign words, misspellings, names and
-junk are taken out of it first.
+junk are taken out of it first. Counting by dictionary form, a word is
+ranked by the frequencies of all its spellings added up, as Lexique ranks
+its lemmas.
 
 A language with a better list than wordfreq has it as its default instead
 (`DEFAULT_LISTS`). A list qualifies when it is built independently of any
@@ -276,6 +278,10 @@ def _wordfreq_list(
         return None, f"wordfreq has no list for '{lex.language}'"
     version = _version("wordfreq")
     label, notes = "raw", []
+    # Each spelling's frequency, which a dictionary form's rank is summed
+    # from, and the spellings to capitalize before lemmatizing.
+    freq_of: dict[str, float] = {}
+    capitalized: frozenset = frozenset()
     if raw:
         notes.append("wordfreq is used raw, as asked (--frequency-list wordfreq-raw).")
     else:
@@ -309,6 +315,8 @@ def _wordfreq_list(
         else:
             words, label = patched.words[:LIST_DEPTH], patched.label
             notes += patched.notes
+            freq_of = dict(zip(patched.words, patched.freqs))
+            capitalized = patched.capitalized
         if lex.language == "ko" and tx.korean_splitter() == "Kiwi":
             # MeCab, which built the list, keeps contractions whole (했, 할,
             # 합니다); Kiwi splits them (하 + 었), so they can never be found.
@@ -321,24 +329,45 @@ def _wordfreq_list(
                 )
             words = kept
 
+    if not freq_of:
+        try:
+            freq_of = wordfreq.get_frequency_dict(lex.language)
+        except Exception:  # pragma: no cover
+            freq_of = {}
+
     clitics = ELIDED_CLITICS.get(lex.language or "", ())
     # In dictionary-form mode the list's spellings are folded into one entry
-    # per dictionary form, ranked where its most common spelling sits. The
+    # per dictionary form, ranked by the sum of its spellings' frequencies:
+    # how often a learner meets the word in any form. That is how lemma lists
+    # are built (Lexique sums its forms too). Ranked by its most common
+    # spelling instead, a word with many forms (a German adjective has six
+    # endings) is undercounted against a word with one (normalerweise). The
     # spelling stays a key of its own, so a lemmatizer slip on either side
     # ("paris" -> "pari") does not lose the match.
     keys: dict[str, set[str]] = {}
     # The headword the report names: the list's own spelling, which keeps a
     # Persian ZWNJ that the matching key drops.
     heads: dict[str, str] = {}
+    total: dict[str, float] = {}
     order: list[str] = []
     lang = lex.language
+    last = 0.0
     for word in words:
+        # The list is in frequency order, so a spelling missing from the
+        # frequency table keeps its place behind the one before it.
+        last = freq_of.get(word, last)
         if word in lex.names:
             # Names never count on the deck side, so they cannot count here.
             continue
         if lex.method == METHOD_LEMMA:
             surface = word + "'" if word in clitics else word
-            head = lex.shown(surface)
+            # wordfreq lowercases; a noun the dictionary knows only
+            # capitalized gets its capital back first ("bett" is Bett, not
+            # beten). The deck side needs no such step: its spelling is a key
+            # of the entry below.
+            head = lex.shown(
+                surface[:1].upper() + surface[1:] if word in capitalized else surface
+            )
         else:
             surface = head = word
         if not head:
@@ -347,12 +376,17 @@ def _wordfreq_list(
         if key not in keys:
             keys[key] = {key}
             heads[key] = _fold(head)
+            total[key] = 0.0
             order.append(key)
         keys[key].add(surface)
+        total[key] += last
         if lex.method == METHOD_LEMMA:
             extra = lex.overruled(word + "'" if word in clitics else word)
             if extra:
                 keys[key].add(_fold(extra, lang))
+    # Ties keep the list's own order.
+    position = {k: i for i, k in enumerate(order)}
+    order.sort(key=lambda k: (-total[k], position[k]))
     language = f"{language_name} ('{lex.language}')" if language_name else f"'{lex.language}'"
     return (
         FrequencyList(

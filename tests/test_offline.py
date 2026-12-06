@@ -1874,6 +1874,72 @@ def test_a_language_without_a_patch_falls_back_to_raw_with_a_note(monkeypatch):
     assert "no cleaning patch" in fq.table(prof)
 
 
+def _summed_list(monkeypatch, words, freqs, lemmas, capitalized=()):
+    """A cleaned German list of `words` with `freqs`, read through a
+    lemmatizer that knows only `lemmas`."""
+    fake = wp.Cleaned(list(words), "cleaned (test)", [], list(freqs), frozenset(capitalized))
+    monkeypatch.setattr(wp, "cleaned", lambda lang, version: (fake, ""))
+    import wordfreq
+
+    monkeypatch.setattr(wordfreq, "top_n_list", lambda lang, n: list(words))
+    lex = lx.Lexicon(language="de", method=lx.METHOD_LEMMA)
+    lex._lemma = lambda w: lemmas.get(w, w)
+    flist, _ = fq._wordfreq_list(lex, "German")
+    return flist
+
+
+@pytest.mark.skipif(not _has("wordfreq"), reason="wordfreq not installed")
+def test_a_dictionary_form_is_ranked_by_the_sum_of_its_spellings(monkeypatch):
+    # normalerweise has one spelling and the most common single one; schnell
+    # has three that add up to more, so it ranks first.
+    flist = _summed_list(
+        monkeypatch,
+        ["normalerweise", "schnell", "schnelle", "schnellen"],
+        [5.0, 4.0, 2.0, 1.0],
+        {"schnelle": "schnell", "schnellen": "schnell"},
+    )
+    assert [h for h, _ in flist.entries] == ["schnell", "normalerweise"]
+    # Each spelling stays a key of its own.
+    assert {"schnell", "schnelle", "schnellen"} <= flist.entries[0][1]
+
+
+@pytest.mark.skipif(not _has("wordfreq"), reason="wordfreq not installed")
+def test_equal_sums_keep_the_lists_order(monkeypatch):
+    flist = _summed_list(monkeypatch, ["ja", "nein", "doch"], [1.0, 1.0, 1.0], {})
+    assert [h for h, _ in flist.entries] == ["ja", "nein", "doch"]
+
+
+@pytest.mark.skipif(not _has("wordfreq"), reason="wordfreq not installed")
+def test_a_noun_known_only_capitalized_is_lemmatized_capitalized(monkeypatch):
+    # Lowercase "bett" reads as the verb beten; "Bett" is the noun.
+    flist = _summed_list(
+        monkeypatch,
+        ["bett", "beten"],
+        [3.0, 1.0],
+        {"bett": "beten", "Bett": "Bett"},
+        capitalized={"bett"},
+    )
+    heads = [h for h, _ in flist.entries]
+    assert heads == ["bett", "beten"]
+
+
+def test_an_ambiguity_mark_is_never_a_dictionary_form():
+    lex = lx.Lexicon(language="de", method=lx.METHOD_LEMMA)
+    def lemma(w):
+        return {"sich": "er|es|sie"}.get(w, w)
+
+    lemma.raw = lemma
+    lex._lemma = lemma
+    assert lex.shown("sich") == "sich"
+    assert lex.overruled("sich") == ""
+
+
+def test_the_german_patch_lists_nouns_known_only_capitalized():
+    with open(wp.patch_path("de")[0], encoding="utf-8") as fh:
+        patch = json.load(fh)
+    assert {"bett", "spaß"} <= set(patch["capitalized"])
+
+
 def test_partial_and_weak_patches_say_so():
     assert "partial: no dictionary" in wp._coverage_note("fi", "partial (no dictionary)")
     assert "no usable dictionary" in wp._coverage_note("ta", "partial (dictionary unreadable: x)")

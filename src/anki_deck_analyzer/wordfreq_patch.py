@@ -17,7 +17,7 @@ import json
 import os
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 
 PATCH_DIR = os.path.join(os.path.dirname(__file__), "data", "wordfreq_patches")
@@ -71,6 +71,13 @@ class Cleaned:
     #: Caveats for the report, one sentence each: a weak or partial patch, a
     #: version mismatch.
     notes: list[str]
+    #: Each word's frequency, in the order of `words`, merged spellings
+    #: summed: what a dictionary form's rank is summed from.
+    freqs: list[float] = field(default_factory=list)
+    #: Words the dictionary knows only capitalized (German "bett" -> Bett).
+    #: wordfreq lowercases everything, and a lemmatizer given "bett" reads
+    #: the verb beten, so these are capitalized before lemmatizing.
+    capitalized: frozenset = frozenset()
 
 
 def patch_path(lang: str) -> tuple[str, str] | None:
@@ -131,4 +138,10 @@ def cleaned(lang: str, wordfreq_version: str) -> tuple[Cleaned | None, str]:
             f"The patch was built on wordfreq {built_on} and applied to "
             f"{wordfreq_version}; entries new in {wordfreq_version} were not cleaned."
         )
-    return Cleaned([w for w, _ in ranked], f"cleaned (patch {lang} {rev})", notes), ""
+    return Cleaned(
+        [w for w, _ in ranked],
+        f"cleaned (patch {lang} {rev})",
+        notes,
+        [f for _, f in ranked],
+        frozenset(patch.get("capitalized", ())),
+    ), ""
